@@ -7,14 +7,46 @@ on:
       - master
   schedule:
     - cron: '47 7 * * *'
+    - cron: '17 13 * * *'
 
 permissions:
   actions: write
   id-token: write
   contents: read
 
+concurrency:
+  group: s3-upload
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+
+    steps:
+      - name: Skip if today's run already succeeded
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          since=$(date -u -d 'TZ="America/New_York" 00:00' +%Y-%m-%dT%H:%M:%SZ)
+          count=$(gh api "repos/${{ github.repository }}/actions/workflows/s3_upload.yml/runs?created=>=${since}&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length')
+          echo "Successful runs since ${since}: ${count}"
+          if [ "${count}" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   upload:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-24.04
 
     steps:
